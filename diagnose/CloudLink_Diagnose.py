@@ -1,5 +1,6 @@
 import json, urllib.request
-API = "https://script.google.com/macros/s/REPLACE_EXEC/exec"
+API = "https://script.google.com/macros/s/AKfycbx-Swaae1ViPD3S-EHM9uNKj3KOfwsnmw42JuE098aqC3XilElUihT7NtNnFeAxe0ksPw/exec"
+TOKEN = "ds_token_changeme_27x4"
 def req(url, data=None):
     try:
         if data is None:
@@ -12,4 +13,4 @@ def req(url, data=None):
     except Exception as e:
         return 0, str(e)
 print("GET ping...", *req(API+"?ping=1"), sep="\n")
-print("POST addSchedule...", *req(API, {"action":"addSchedule","date":"2025-11-16","time":["09:00","10:00"],"venue":"海客","notes":"diagnose"}), sep="\n")
+print("POST addSchedule...", *req(API, {"action":"addSchedule","token":TOKEN,"date":"2025-11-16","time":["09:00","10:00"],"venue":"海客","notes":"diagnose"}), sep="\n")
