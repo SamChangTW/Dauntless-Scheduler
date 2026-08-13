@@ -8,8 +8,8 @@ const CORSProxyHelper = {
     // CORS 代理清單（依優先順序排列）
     proxies: [
         '', // 首先嘗試直接存取（Google Sheets CSV 支援 CORS）
-        'https://corsproxy.io/?',
-        'https://api.allorigins.win/raw?url='
+        'https://api.codetabs.com/v1/proxy?quest=',
+        'https://thingproxy.freeboard.io/fetch/'
     ],
 
     /**
@@ -26,13 +26,19 @@ const CORSProxyHelper = {
             try {
                 console.log(`[CORSProxy] 嘗試 #${i + 1}: ${this.getProxyName(i)}`);
 
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 6000);
+
                 const response = await fetch(proxyUrl, {
                     method: 'GET',
                     cache: 'no-store',
+                    signal: controller.signal,
                     headers: {
                         'Accept': 'text/csv,text/plain,*/*'
                     }
                 });
+
+                clearTimeout(timeoutId);
 
                 if (!response.ok) {
                     throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -48,12 +54,14 @@ const CORSProxyHelper = {
                 return text;
 
             } catch (error) {
-                lastError = error;
-                console.warn(`[CORSProxy] ❌ 失敗: ${error.message}`);
+                const isAbort = error.name === 'AbortError';
+                const errMsg = isAbort ? '請求超時 (6s)' : error.message;
+                lastError = new Error(errMsg);
+                console.warn(`[CORSProxy] ❌ 失敗: ${errMsg}`);
 
                 // 尚有下一個代理可嘗試時，等待短暫間隔
                 if (i < this.proxies.length - 1) {
-                    await new Promise(resolve => setTimeout(resolve, 500));
+                    await new Promise(resolve => setTimeout(resolve, 300));
                 }
             }
         }
@@ -69,8 +77,8 @@ const CORSProxyHelper = {
     getProxyName(proxyIndex) {
         const proxy = this.proxies[proxyIndex % this.proxies.length];
         if (!proxy) return '直接存取';
-        if (proxy.includes('corsproxy.io')) return 'CORS Proxy IO';
-        if (proxy.includes('allorigins')) return 'AllOrigins';
+        if (proxy.includes('codetabs.com')) return 'CodeTabs Proxy';
+        if (proxy.includes('thingproxy.freeboard.io')) return 'ThingProxy';
         return '未知代理';
     }
 };
