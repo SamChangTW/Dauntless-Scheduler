@@ -6,8 +6,8 @@
  */
 
 const CONFIG = {
-    // 版本號（與 sw.js CACHE_NAME 及 index.html ?v=8 同步升版）
-    VERSION: "3.0.0",
+    // 版本號（與 sw.js CACHE_NAME 及 index.html ?v=9 同步升版）
+    VERSION: "3.0.1",
 
     // Schedule CSV URL — 賽程資料表（公開發布的 CSV）
     SHEET_URL_SCHEDULE_CSV: "https://docs.google.com/spreadsheets/d/e/2PACX-1vQGNh5UyQtAbBRyMhD2qBBToQ68wH2J2_R9Yd-n97fTHv6LgWZZp_XRUEQ_9-j7opRu4pzSRWnZ-Sxs/pub?output=csv",

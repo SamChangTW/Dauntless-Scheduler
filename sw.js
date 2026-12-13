@@ -2,20 +2,20 @@
  * Dauntless Scheduler v3.0.0 — Service Worker
  * 每次修改任何靜態資源（CSS/JS/JSON/Icon）皆須同步遞增 CACHE_NAME 與 index.html ?v=
  */
-const CACHE_NAME = 'ds-v3.0.0';
+const CACHE_NAME = 'ds-v3.0.1';
 
 const STATIC_ASSETS = [
   './',
   './index.html',
-  './ui/tsaa_tokens.css?v=8',
-  './style.css?v=8',
-  './config.js?v=8',
-  './cors-proxy-helper.js?v=8',
-  './scheduler-core.js?v=8',
-  './app.js?v=8',
-  './manifest.json?v=8',
-  './icons/icon-192.png?v=8',
-  './icons/apple-touch-icon.png?v=8',
+  './ui/tsaa_tokens.css?v=9',
+  './style.css?v=9',
+  './config.js?v=9',
+  './cors-proxy-helper.js?v=9',
+  './scheduler-core.js?v=9',
+  './app.js?v=9',
+  './manifest.json?v=9',
+  './icons/icon-192.png?v=9',
+  './icons/apple-touch-icon.png?v=9',
 ];
 
 self.addEventListener('install', (event) => {
