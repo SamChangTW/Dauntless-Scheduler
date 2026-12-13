@@ -1,9 +1,30 @@
 {
-  "name": "Dauntless Scheduler",
-  "short_name": "Scheduler",
+  "name": "Dauntless 排程 | TSAA Softball",
+  "short_name": "Dauntless排程",
+  "description": "TSAA 無畏者慢壘隊週日賽程排程系統 — 未來 12 週週日快選、國定連假避開與 LINE 隊群公告",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#0f1216",
-  "theme_color": "#0f1216",
-  "icons": []
+  "orientation": "portrait",
+  "background_color": "#14132B",
+  "theme_color": "#14132B",
+  "icons": [
+    {
+      "src": "icons/icon-192.png?v=8",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png?v=8",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png?v=8",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
 }

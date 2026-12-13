@@ -1,906 +1,872 @@
-
 /**
- * Dauntless Scheduler v2.7.4 - Main Application
- * 已集成 CORS 代理支持
+ * Dauntless Scheduler v3.0.0 — Main Application Controller
+ * - 零行內事件、零未轉義 innerHTML（全數過 SchedulerCore.esc）、零原生 alert() 阻塞
+ * - 完整保留 GAS API 契約（addSchedule / deleteSchedule / ping + CONFIG.API_TOKEN 不動）
+ * - 新增：未來 12 週週日快選、下一場賽程倒數、LINE 隊群公告一鍵複製、.ics 匯出、5 秒復原刪除
  */
+(function () {
+  'use strict';
 
-// ============================================
-// Utility Functions
-// ============================================
+  const C = window.SchedulerCore;
+  const THEME_KEY = 'ds_theme_v3';
 
-const qs = s => document.querySelector(s);
+  const $ = (id) => document.getElementById(id);
+  const el = {
+    metaTheme: $('meta-theme-color'),
+    syncDot: $('syncDot'),
+    btnTheme: $('btnTheme'),
+    themeLabel: $('themeLabel'),
+    btnReload: $('btnReload'),
+    toast: $('toast'),
 
-const log = m => {
-    qs('#console').textContent += (m + '\n');
-};
+    tabs: [...document.querySelectorAll('.nav-tab')],
+    views: {
+      book: $('view-book'),
+      games: $('view-games'),
+      health: $('view-health'),
+    },
+    upcomingBadge: $('upcomingBadge'),
 
-/** HTML 轉義：CSV／API 來源字串進入 innerHTML 前必經此函式（XSS 防護） */
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-}[c]));
+    nextGameCountdown: $('nextGameCountdown'),
+    nextGameDate: $('nextGameDate'),
+    nextGameMeta: $('nextGameMeta'),
+    btnHeroLine: $('btnHeroLine'),
+    btnHeroIcs: $('btnHeroIcs'),
 
-/**
- * 以本機時區解析 YYYY-MM-DD。
- * new Date('YYYY-MM-DD') 會以 UTC 解析，於非 UTC 時區產生日界偏移。
- */
-function parseISOLocal(iso) {
-    const parts = ('' + iso).split('-').map(Number);
-    if (parts.length !== 3 || parts.some(isNaN)) return new Date(NaN);
-    return new Date(parts[0], parts[1] - 1, parts[2]);
-}
+    form: $('dlgForm'),
+    sundayStrip: $('sundayQuickStrip'),
+    dateInput: $('f_date'),
+    btnSnapSunday: $('btnSnapSunday'),
+    avoidHint: $('avoidHint'),
+    venuePills: [...document.querySelectorAll('.venue-pill')],
+    venueSelect: $('f_venue'),
+    slotWrap: $('slotWrap'),
+    slotCountBadge: $('slotCountBadge'),
+    notesInput: $('f_notes'),
+    btnSubmit: $('btnSubmit'),
+    btnSubmitText: $('btnSubmitText'),
 
-/**
- * 統一的日期物件 → ISO 字串轉換工具（YYYY-MM-DD）。
- * 取代原先分散於 checkAvoidance / nextSundays / renderListHtml 的重複邏輯。
- */
-const dateToISO = d =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    postSaveBanner: $('postSaveBanner'),
+    postSaveSummary: $('postSaveSummary'),
+    btnPostSaveLine: $('btnPostSaveLine'),
+    btnPostSaveIcs: $('btnPostSaveIcs'),
 
-/** 取得今日 ISO 字串（本機時區） */
-const getTodayISO = () => dateToISO(new Date());
+    btnCopyAllLine: $('btnCopyAllLine'),
+    btnHistory: $('btnHistory'),
+    segButtons: [...document.querySelectorAll('.seg-btn')],
+    segUpcomingCount: $('segUpcomingCount'),
+    segPastCount: $('segPastCount'),
+    gamesList: $('gamesList'),
 
-// ============================================
-// Global State
-// ============================================
+    avoidCountTag: $('avoidCountTag'),
+    avoidListWrap: $('avoidListWrap'),
+    btnValidate: $('btnValidate'),
+    validateWrap: $('validateWrap'),
+    consoleBox: $('console'),
+    logLineCount: $('logLineCount'),
+  };
 
-let cacheSchedule = null;
-let cacheHoliday = null;
-let pendingDeletes = new Map(); // 追蹤正在倒數刪除的賽程
+  // ── 應用狀態 ────────────────────────────────────────────────────────
+  const state = {
+    scheduleRows: null,
+    parsed: C.parseScheduleRows([], C.getTodayISO()),
+    holidays: new Set(),
+    holidayLoaded: false,
+    selectedSlots: new Set(),
+    selectedVenue: '',
+    gamesFilter: 'upcoming',
+    lastSavedGame: null,
+    submitting: false,
+    logLines: 0,
+  };
+  const pendingDeletes = new Map();
 
-// ============================================
-// Initialization
-// ============================================
+  // ── Log & Toast & Theme ─────────────────────────────────────────────
+  function log(msg) {
+    const now = new Date();
+    const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+    state.logLines += 1;
+    el.consoleBox.textContent += `[${ts}] ${msg}\n`;
+    el.logLineCount.textContent = `${state.logLines} 筆`;
+  }
 
-document.addEventListener('DOMContentLoaded', () => {
-    log('v' + CONFIG.VERSION + ' boot…');
-    // 從 CONFIG.VERSION 動態更新所有版本號顯示元素（#11）
-    document.querySelectorAll('[data-version-display]')
-        .forEach(el => { el.textContent = 'v' + CONFIG.VERSION; });
-    renderTimeSlots();
-    bindForm();
-    preloadData();
-});
+  let toastTimer = null;
+  function showToast(msg) {
+    el.toast.textContent = msg;
+    el.toast.classList.remove('hidden');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.toast.classList.add('hidden'), 2400);
+  }
 
-// ============================================
-// UI Rendering
-// ============================================
+  function applyTheme(mode, notify) {
+    const next = mode === 'light' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    el.metaTheme.content = next === 'light' ? '#F5F3FA' : '#14132B';
+    el.btnTheme.setAttribute('aria-pressed', String(next === 'light'));
+    el.themeLabel.textContent = next === 'light' ? '日光' : '暗黑';
+    try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
+    if (notify) showToast(next === 'light' ? '已切換為球場日光高對比模式' : '已切換為無畏暗夜紫模式');
+  }
 
-function renderTimeSlots() {
-    const w = qs('#slotWrap');
-    const hours = Array.from({ length: 10 }, (_, i) => i + 8);
+  function setSyncStatus(status) {
+    el.syncDot.className = `sync-dot${status === 'loading' ? ' is-loading' : (status === 'error' ? ' is-error' : '')}`;
+    el.btnReload.classList.toggle('is-spinning', status === 'loading');
+  }
 
-    w.innerHTML = hours.map(h => {
-        const label = String(h).padStart(2, '0') + ':00';
-        return `<label class="slot">
-            <input type="checkbox" value="${label}" class="slot-box"/>
-            <span>${label}</span>
-        </label>`;
-    }).join('');
-}
+  // ── 分頁切換 ────────────────────────────────────────────────────────
+  function switchTab(tab) {
+    if (!el.views[tab]) return;
+    for (const [k, view] of Object.entries(el.views)) view.classList.toggle('hidden', k !== tab);
+    for (const b of el.tabs) {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+    }
+    if (tab === 'games') renderGamesList();
+    if (tab === 'health') renderAvoidList();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
 
-/**
- * 產生賽程表格 HTML 字串（#4 合併 renderList 與 renderListHtml）。
- * @param {Array}   rows         - CSV 解析後的二維陣列（rows[0] 為標頭）
- * @param {boolean} filterFuture - true：僅顯示今日(含)之後的賽程
- * @returns {string} HTML 字串
- */
-function renderListHtml(rows, filterFuture = true) {
-    if (!rows || rows.length === 0) return '<p>沒有資料</p>';
-
-    const head = rows[0].map(x => x.trim().toLowerCase());
-    let iDate = findDateIndex(head);
-    const idx = {
-        date: iDate >= 0 ? iDate : head.indexOf('date'),
-        time: head.indexOf('time'),
-        venue: (head.indexOf('venue') > -1 ? head.indexOf('venue') : head.indexOf('league')),
-        notes: head.indexOf('notes')
-    };
-
-    let data = [];
-    if (filterFuture && idx.date >= 0) {
-        const todayISO = getTodayISO();
-        for (let i = 1; i < rows.length; i++) {
-            const iso = normalizeDate(rows[i][idx.date]);
-            if (iso && iso >= todayISO) data.push(rows[i]);
-        }
-        // 依日期由近到遠排序
-        data.sort((a, b) => {
-            const da = normalizeDate(a[idx.date]) || '9999-12-31';
-            const db = normalizeDate(b[idx.date]) || '9999-12-31';
-            return da.localeCompare(db);
-        });
+  // ── 複製與 .ics 下載輔助 ────────────────────────────────────────────
+  function copyText(text, successMsg) {
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text)
+        .then(() => showToast(successMsg || '已複製至剪貼簿'))
+        .catch(() => fallbackCopy(text, successMsg));
     } else {
-        for (let i = 1; i < rows.length; i++) data.push(rows[i]);
+      fallbackCopy(text, successMsg);
+    }
+  }
+
+  function fallbackCopy(text, successMsg) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      showToast(successMsg || '已複製至剪貼簿');
+    } catch (_) {
+      showToast('無法自動複製，請手動選取');
+    }
+  }
+
+  function downloadIcs(game) {
+    const ics = C.buildCalendarIcs(game);
+    if (!ics) return showToast('無有效日期可匯出');
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Dauntless_${game.date}_${game.venue || 'game'}.ics`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('已下載行事曆檔案（.ics）');
+  }
+
+  // ── 雲端資料載入 ────────────────────────────────────────────────────
+  async function loadSchedule() {
+    if (!CONFIG.SHEET_URL_SCHEDULE_CSV || CONFIG.SHEET_URL_SCHEDULE_CSV.startsWith('<<<')) {
+      throw new Error('未設定 SHEET_URL_SCHEDULE_CSV');
+    }
+    const text = await CORSProxyHelper.fetchWithProxy(CONFIG.SHEET_URL_SCHEDULE_CSV);
+    return C.parseCSV(text);
+  }
+
+  async function loadHoliday() {
+    const merged = new Set();
+    const yr = new Date().getFullYear();
+    let jsonOk = false;
+
+    if (CONFIG.JSON_HOLIDAY_API) {
+      try {
+        const urls = [`${CONFIG.JSON_HOLIDAY_API}${yr}.json`, `${CONFIG.JSON_HOLIDAY_API}${yr + 1}.json`];
+        for (const u of urls) {
+          const res = await fetch(u, { cache: 'no-store' });
+          if (res.ok) {
+            const items = C.parseTaiwanCalendarJson(await res.json());
+            for (const iso of items) merged.add(iso);
+            jsonOk = true;
+          }
+        }
+      } catch (err) {
+        log('Holiday JSON 讀取失敗，改走備用 CSV：' + err.message);
+      }
     }
 
-    const showAction = filterFuture; // 只有在未來賽程(Modal內)才顯示刪除按鈕
-    const html = [
-        `<table>
-            <thead>
-                <tr>
-                    <th>日期</th>
-                    <th>時間</th>
-                    <th>場地</th>
-                    <th>備註</th>
-                    ${showAction ? '<th>操作</th>' : ''}
-                </tr>
-            </thead>
-            <tbody>`
-    ];
+    if (!jsonOk) {
+      if (!CONFIG.SHEET_URL_HOLIDAY_CSV || CONFIG.SHEET_URL_HOLIDAY_CSV.startsWith('<<<')) {
+        throw new Error('Holiday JSON 與備用 CSV 均無法讀取');
+      }
+      const csvText = await CORSProxyHelper.fetchWithProxy(CONFIG.SHEET_URL_HOLIDAY_CSV);
+      for (const iso of C.parseHolidayCsv(csvText)) merged.add(iso);
+    }
+    return merged;
+  }
 
-    for (const r of data) {
-        const rDate = idx.date >= 0 ? (r[idx.date] || '') : '';
-        const rTime = r[idx.time] || '';
-        const rVenue = r[idx.venue] || '';
-        const rNotes = r[idx.notes] || '';
+  async function refreshAllData(silent) {
+    setSyncStatus('loading');
+    let hasError = false;
 
-        const trAttr = showAction 
-            ? ` data-date="${esc(rDate)}" data-time="${esc(rTime)}" data-venue="${esc(rVenue)}" data-notes="${esc(rNotes)}"`
-            : '';
+    const [schedRes, holRes] = await Promise.allSettled([loadSchedule(), loadHoliday()]);
 
-        html.push(`<tr${trAttr}>
-            <td>${esc(rDate)}</td>
-            <td>${esc(rTime)}</td>
-            <td>${esc(rVenue)}</td>
-            <td>${esc(rNotes)}</td>
-            ${showAction ? `<td>
-                <button class="tsaa-btn btn-delete" style="padding: 4px 8px; font-size: 12px; background: var(--bad); border-color: var(--bad);" data-action="delete">🗑 刪除</button>
-            </td>` : ''}
-        </tr>`);
+    if (schedRes.status === 'fulfilled') {
+      state.scheduleRows = schedRes.value;
+      state.parsed = C.parseScheduleRows(schedRes.value, C.getTodayISO());
+      log(`雲端賽程同步完成：共 ${state.parsed.all.length} 筆（即將出賽 ${state.parsed.upcoming.length} 筆）`);
+    } else {
+      hasError = true;
+      log('雲端賽程同步失敗：' + schedRes.reason.message);
     }
 
-    html.push('</tbody></table>');
-    return html.join('');
-}
-
-/** 直接寫入 #listWrap（向下相容原 renderList 呼叫用途） */
-function renderList(rows) {
-    qs('#listWrap').innerHTML = renderListHtml(rows, false);
-}
-
-// Modal 控制
-let __modalEscHandler = null;
-
-function openModal(title, contentHtml) {
-    const overlay = qs('#modalOverlay');
-    const body = qs('#modalBody');
-    const titleEl = qs('#modalTitle');
-    const btnClose = qs('#modalClose');
-    if (!overlay || !body || !titleEl || !btnClose) {
-        // 後備方案：若 DOM 不存在，直接輸出到 listWrap
-        qs('#listWrap').innerHTML = contentHtml;
-        return;
+    if (holRes.status === 'fulfilled') {
+      state.holidays = holRes.value;
+      state.holidayLoaded = true;
+      log(`國定假日資料同步完成：共 ${state.holidays.size} 日`);
+    } else {
+      log('國定假日同步失敗：' + holRes.reason.message);
     }
 
-    titleEl.textContent = title || '';
-    body.innerHTML = contentHtml || '';
-    overlay.classList.remove('hidden');
-    overlay.setAttribute('aria-hidden', 'false');
+    setSyncStatus(hasError ? 'error' : 'ok');
+    renderAllViews();
+    if (!silent) showToast(hasError ? '部分雲端資料載入失敗，可於診斷頁檢查' : '雲端賽程已更新');
+  }
 
-    btnClose.addEventListener('click', () => closeModal(), { once: true });
+  // ── 畫面渲染 ────────────────────────────────────────────────────────
+  function renderAllViews() {
+    renderNextGameHero();
+    renderSundayStrip();
+    updateDateHint();
+    syncUpcomingCounts();
+    renderGamesList();
+    renderAvoidList();
+  }
 
-    // #6 改用事件委派：在 overlay 層統一監聽點擊，判斷是否點到背景
-    // 避免每次 openModal 對 backdrop DOM 節點疊加 listener。
-    overlay.addEventListener('click', _onOverlayClick, { once: true });
-
-    // Esc 關閉（先清掉前一次未釋放的 handler，避免連開多個 modal 時疊加）
-    if (__modalEscHandler) {
-        window.removeEventListener('keydown', __modalEscHandler);
+  function renderNextGameHero() {
+    const g = state.parsed.nextGame;
+    if (!g) {
+      el.nextGameCountdown.textContent = '尚無排程';
+      el.nextGameDate.textContent = '近期尚未安排賽程';
+      el.nextGameMeta.textContent = '可由下方「未來 12 週週日快選」立即建立';
+      el.btnHeroLine.classList.add('hidden');
+      el.btnHeroIcs.classList.add('hidden');
+      return;
     }
-    __modalEscHandler = e => {
-        if (e.key === 'Escape') closeModal();
-    };
-    window.addEventListener('keydown', __modalEscHandler);
-}
 
-function _onOverlayClick(e) {
-    // 只有點到 overlay 本身或 backdrop 才關閉，點到 modal 內容不關閉
-    if (e.target === qs('#modalOverlay') || e.target.classList.contains('modal__backdrop')) {
-        closeModal();
+    const countdownText = g.daysUntil === 0 ? '就是今天' : `${g.daysUntil} 天後`;
+    el.nextGameCountdown.textContent = countdownText;
+    el.nextGameDate.textContent = `${g.date}（日）`;
+    const parts = [g.timeRange || g.time, g.venue ? `${g.venue}` : ''].filter(Boolean);
+    if (g.notes) parts.push(g.notes);
+    el.nextGameMeta.textContent = parts.join(' · ');
+    el.btnHeroLine.classList.remove('hidden');
+    el.btnHeroIcs.classList.remove('hidden');
+  }
+
+  function renderSundayStrip() {
+    const list = C.buildSundayOverview(12, {
+      holidays: state.holidays,
+      scheduledDates: state.parsed.scheduledDates,
+      todayISO: C.getTodayISO(),
+    });
+    const currentVal = el.dateInput.value;
+
+    el.sundayStrip.replaceChildren(...list.map((item) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `sunday-chip${currentVal === item.iso ? ' active' : ''}`;
+      btn.dataset.iso = item.iso;
+
+      const dot = document.createElement('i');
+      dot.className = `dot ${item.status === 'scheduled' ? 'dot-sched' : (item.status === 'holiday' ? 'dot-hol' : 'dot-avail')}`;
+      const md = document.createElement('span');
+      md.className = 'chip-md';
+      md.textContent = item.md;
+      const st = document.createElement('span');
+      st.className = 'chip-st';
+      st.textContent = item.label;
+
+      btn.append(dot, md, st);
+      btn.addEventListener('click', () => {
+        el.dateInput.value = item.iso;
+        el.btnSnapSunday.classList.add('hidden');
+        renderSundayStrip();
+        updateDateHint();
+      });
+      return btn;
+    }));
+  }
+
+  function updateDateHint() {
+    const val = el.dateInput.value.trim();
+    if (!val) {
+      el.avoidHint.classList.add('hidden');
+      el.btnSnapSunday.classList.add('hidden');
+      return;
     }
-}
 
-function closeModal() {
-    // 關閉 Modal 前強制 Flush 所有 pending 刪除
-    flushPendingDeletes(true);
+    const tags = C.detectAvoidanceTags(val, {
+      holidays: state.holidays,
+      scheduledDates: state.parsed.scheduledDates,
+      todayISO: C.getTodayISO(),
+    });
 
-    const overlay = qs('#modalOverlay');
-    if (!overlay) return;
-    overlay.classList.add('hidden');
-    overlay.setAttribute('aria-hidden', 'true');
-    // 移除委派的 overlay click listener（若尚未觸發）
-    overlay.removeEventListener('click', _onOverlayClick);
-    // 清理內容，避免殘留事件
-    const body = qs('#modalBody');
-    if (body) body.innerHTML = '';
-    if (__modalEscHandler) {
-        window.removeEventListener('keydown', __modalEscHandler);
-        __modalEscHandler = null;
+    if (tags.includes('NOT_SUNDAY')) {
+      el.avoidHint.textContent = '非星期日：慢壘排程僅限週日，請改選或點右側自動對齊最近週日。';
+      el.avoidHint.className = 'hint-bar is-bad';
+      el.btnSnapSunday.classList.remove('hidden');
+      return;
     }
-}
 
-function showAvoidHint(tags) {
-    const b = qs('#avoidHint');
-    if (!tags || !tags.length) {
-        b.innerHTML = '';
-        return;
+    el.btnSnapSunday.classList.add('hidden');
+    if (tags.length > 0) {
+      el.avoidHint.textContent = `提醒：${tags.map(C.mapTagToText).join('、')}`;
+      el.avoidHint.className = 'hint-bar';
+    } else {
+      el.avoidHint.textContent = `${val}（日）無連假與賽程衝突，可安心安排。`;
+      el.avoidHint.className = 'hint-bar is-ok';
     }
-    const texts = tags.map(mapTagToText);
-    b.innerHTML = `<span class="bad">⚠ ${texts.join('、')}</span>`;
-}
+  }
 
-// ============================================
-// Event Handlers
-// ============================================
-
-function bindForm() {
-    qs('#f_date').addEventListener('change', async e => {
-        const v = e.target.value;
-        // 以本機時區解析，避免 UTC 解析在非 UTC 時區造成週日誤判
-        const d = parseISOLocal(v);
-
-        if (isNaN(d)) return;
-
-        // 檢查是否為星期日
-        if (d.getDay() !== 0) {
-            showAvoidHint(['NOT_SUNDAY']);
-            alert('僅可選擇星期日。');
-            e.target.value = '';
+  function renderTimeSlots() {
+    el.slotWrap.replaceChildren(...C.HOURS.map((label) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `slot-btn${state.selectedSlots.has(label) ? ' active' : ''}`;
+      btn.textContent = label;
+      btn.setAttribute('aria-pressed', String(state.selectedSlots.has(label)));
+      btn.addEventListener('click', () => {
+        if (state.selectedSlots.has(label)) {
+          state.selectedSlots.delete(label);
+        } else {
+          if (state.selectedSlots.size >= 4) {
+            showToast('最多可選 4 個整點時段');
             return;
+          }
+          state.selectedSlots.add(label);
         }
+        renderTimeSlots();
+      });
+      return btn;
+    }));
 
-        const notes = await checkAvoidance(v);
-        showAvoidHint(notes);
-    });
+    const n = state.selectedSlots.size;
+    el.slotCountBadge.textContent = `已選 ${n} / 4`;
+    el.slotCountBadge.className = `count-pill${n >= 2 && n <= 4 ? ' is-valid' : (n > 4 ? ' is-over' : '')}`;
+  }
 
-    qs('#btnReload').addEventListener('click', () => {
-        flushPendingDeletes(true);
-        location.reload();
-    });
-    const btnHistory = qs('#btnHistory');
-    if (btnHistory) btnHistory.addEventListener('click', openHistorySheet);
-    qs('#btnList').addEventListener('click', onShowList);
-    qs('#btnAvoidList').addEventListener('click', onShowAvoidList);
-    qs('#btnValidate').addEventListener('click', autoValidate);
-    qs('#dlgForm').addEventListener('submit', onSubmit);
+  function selectVenue(venue) {
+    state.selectedVenue = venue;
+    el.venueSelect.value = venue;
+    for (const b of el.venuePills) {
+      const on = b.dataset.venue === venue;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+  }
 
-    // 事件委派：監聽 modalBody 上的點擊以處理刪除與復原
-    const modalBody = qs('#modalBody');
-    if (modalBody) {
-        modalBody.addEventListener('click', onModalBodyClick);
+  function syncUpcomingCounts() {
+    const upN = state.parsed.upcoming.length;
+    const pastN = state.parsed.past.length;
+    el.segUpcomingCount.textContent = String(upN);
+    el.segPastCount.textContent = String(pastN);
+    el.upcomingBadge.textContent = upN > 99 ? '99+' : String(upN);
+    el.upcomingBadge.classList.toggle('hidden', upN === 0);
+  }
+
+  function renderGamesList() {
+    const isUpcoming = state.gamesFilter === 'upcoming';
+    const list = isUpcoming ? state.parsed.upcoming : state.parsed.past;
+
+    if (!list.length) {
+      el.gamesList.replaceChildren();
+      const p = document.createElement('p');
+      p.className = 'empty-hint';
+      p.textContent = isUpcoming ? '目前尚無已安排之未來賽程。' : '尚無歷史賽程紀錄。';
+      el.gamesList.appendChild(p);
+      return;
     }
 
-    // 視窗離開前防丟失警告
-    window.addEventListener('beforeunload', e => {
-        if (pendingDeletes.size > 0) {
-            e.preventDefault();
-            e.returnValue = '賽程刪除尚未同步至雲端，確定要離開嗎？';
-            return e.returnValue;
-        }
+    el.gamesList.replaceChildren(...list.map((g) => {
+      const card = document.createElement('article');
+      card.className = 'game-item';
+      const delKey = `${g.rawDate || g.date}|${g.venue}|${g.time}`;
+
+      if (pendingDeletes.has(delKey)) {
+        const rec = pendingDeletes.get(delKey);
+        rec.cardElement = card;
+        renderUndoCard(card, delKey, rec.secondsLeft);
+        return card;
+      }
+
+      const top = document.createElement('div');
+      top.className = 'game-top';
+      const dt = document.createElement('span');
+      dt.className = 'game-date';
+      dt.textContent = `${g.date}（日）`;
+
+      const badges = document.createElement('div');
+      badges.className = 'game-badges';
+      if (isUpcoming && !Number.isNaN(g.daysUntil)) {
+        const dTag = document.createElement('span');
+        dTag.className = 'days-tag';
+        dTag.textContent = g.daysUntil === 0 ? '今天' : `${g.daysUntil} 天後`;
+        badges.appendChild(dTag);
+      }
+      if (g.venue) {
+        const vTag = document.createElement('span');
+        vTag.className = 'venue-tag';
+        vTag.textContent = g.venue;
+        badges.appendChild(vTag);
+      }
+      top.append(dt, badges);
+
+      const meta = document.createElement('div');
+      meta.className = 'game-meta';
+      const tm = document.createElement('span');
+      tm.className = 'game-time';
+      tm.textContent = g.timeRange || g.time || '時間未填';
+      meta.appendChild(tm);
+      if (g.notes) {
+        const nt = document.createElement('span');
+        nt.className = 'game-notes';
+        nt.textContent = g.notes;
+        meta.appendChild(nt);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'game-actions';
+
+      const btnLine = document.createElement('button');
+      btnLine.type = 'button';
+      btnLine.className = 'ghost-mini-btn';
+      btnLine.textContent = '複製 LINE 公告';
+      btnLine.addEventListener('click', () => copyText(C.formatLineAnnouncement(g), '已複製 LINE 賽程公告'));
+
+      const btnIcs = document.createElement('button');
+      btnIcs.type = 'button';
+      btnIcs.className = 'ghost-mini-btn';
+      btnIcs.textContent = '下載 .ics';
+      btnIcs.addEventListener('click', () => downloadIcs(g));
+
+      actions.append(btnLine, btnIcs);
+
+      if (isUpcoming) {
+        const btnDel = document.createElement('button');
+        btnDel.type = 'button';
+        btnDel.className = 'danger-mini-btn';
+        btnDel.textContent = '刪除';
+        btnDel.addEventListener('click', () => startPendingDelete(card, g));
+        actions.appendChild(btnDel);
+      }
+
+      card.append(top, meta, actions);
+      return card;
+    }));
+  }
+
+  function renderAvoidList() {
+    const all24 = C.buildSundayOverview(24, {
+      holidays: state.holidays,
+      scheduledDates: state.parsed.scheduledDates,
+      todayISO: C.getTodayISO(),
     });
-}
+    const avoid = all24.filter((item) => item.tags.length > 0);
+    el.avoidCountTag.textContent = `${avoid.length} / 24 週`;
 
-function collectSelectedSlots() {
-    return [...document.querySelectorAll('.slot-box:checked')].map(x => x.value);
-}
+    if (!avoid.length) {
+      el.avoidListWrap.replaceChildren();
+      const p = document.createElement('p');
+      p.className = 'empty-hint';
+      p.textContent = '未來二季（24 週）目前未偵測到需避開之週日。';
+      el.avoidListWrap.appendChild(p);
+      return;
+    }
 
-async function onSubmit(ev) {
+    el.avoidListWrap.replaceChildren(...avoid.map((item) => {
+      const row = document.createElement('div');
+      row.className = 'avoid-row';
+
+      const dt = document.createElement('span');
+      dt.className = 'avoid-date';
+      dt.textContent = `${item.iso}（日）`;
+
+      const reason = document.createElement('span');
+      reason.className = `avoid-reason ${item.status === 'holiday' ? 'is-hol' : 'is-sched'}`;
+      reason.textContent = item.reasonText;
+
+      row.append(dt, reason);
+      return row;
+    }));
+  }
+
+  // ── 寫入雲端（保留 100% GAS 契約＋防重送＋自動刷新）──────────────────
+  async function onSubmit(ev) {
     ev.preventDefault();
+    if (state.submitting) return;
 
-    const date = qs('#f_date').value.trim();
-    const venue = qs('#f_venue').value.trim();
-    const notes = qs('#f_notes').value.trim();
-    const slots = collectSelectedSlots();
+    const date = el.dateInput.value.trim();
+    const venue = state.selectedVenue;
+    const notes = el.notesInput.value.trim();
+    const slots = [...state.selectedSlots].sort();
 
-    // 驗證
-    if (!date) return alert('請選擇日期');
-    if (!venue) return alert('請選擇場地');
-    if (slots.length < 2 || slots.length > 4) return alert('時間需選擇 2–4 個整點');
+    const check = C.validateBooking({
+      date,
+      venue,
+      slots,
+      scheduledDates: state.parsed.scheduledDates,
+    });
+
+    if (!check.ok) {
+      el.avoidHint.textContent = check.errors[0];
+      el.avoidHint.className = 'hint-bar is-bad';
+      showToast(check.errors[0]);
+      return;
+    }
 
     if (!CONFIG.API_URL || CONFIG.API_URL.startsWith('<<<')) {
-        return alert('請先在 config.js 設定 CONFIG.API_URL');
+      showToast('尚未設定 CONFIG.API_URL');
+      return;
     }
 
+    state.submitting = true;
+    el.btnSubmit.disabled = true;
+    el.btnSubmitText.textContent = '寫入雲端中…';
+
     const payload = {
-        action: 'addSchedule',
-        token: CONFIG.API_TOKEN,   // #3 加入 Token 驗證
+      action: 'addSchedule',
+      token: CONFIG.API_TOKEN,
+      date,
+      venue,
+      time: slots,
+      notes,
+    };
+    log(`POST addSchedule → ${date} ${venue} ${slots.join(' ')}`);
+
+    try {
+      const res = await fetch(CONFIG.API_URL, {
+        method: 'POST',
+        redirect: 'follow',
+        // 不手動設 Content-Type，避免 Apps Script 觸發 CORS OPTIONS 預檢
+        body: JSON.stringify(payload),
+      });
+      const text = await res.text();
+      let data;
+      try { data = JSON.parse(text); } catch (_) { data = { raw: text }; }
+
+      if (!res.ok || (data && data.ok === false) || (data && data.status === 'error')) {
+        const reason = (data && data.message) || `HTTP ${res.status}`;
+        log('寫入失敗：' + text);
+        showToast('寫入失敗：' + reason);
+        return;
+      }
+
+      log('寫入完成：' + text);
+      const savedGame = {
         date,
         venue,
-        time: slots,
-        notes
+        time: slots.join(' '),
+        timeRange: C.formatTimeRange(slots),
+        notes,
+      };
+      state.lastSavedGame = savedGame;
+      el.postSaveSummary.textContent = `${savedGame.date}（日）${savedGame.timeRange} · ${savedGame.venue}${savedGame.notes ? ` · ${savedGame.notes}` : ''}`;
+      el.postSaveBanner.classList.remove('hidden');
+
+      // 立即更新本機狀態並背景重拉雲端試算表確認同步
+      state.selectedSlots.clear();
+      el.notesInput.value = '';
+      renderTimeSlots();
+      showToast('賽程已寫入雲端');
+      refreshAllData(true);
+    } catch (err) {
+      log('寫入連線錯誤：' + err.message);
+      showToast('連線錯誤：' + err.message);
+    } finally {
+      state.submitting = false;
+      el.btnSubmit.disabled = false;
+      el.btnSubmitText.textContent = '儲存賽程至雲端';
+    }
+  }
+
+  // ── 5 秒復原刪除狀態機（零 inline style、完全 DOM API）─────────────
+  function renderUndoCard(card, delKey, secondsLeft) {
+    card.className = 'undo-row';
+    card.replaceChildren();
+    const msg = document.createElement('span');
+    msg.append(document.createTextNode('賽程將於 '));
+    const strong = document.createElement('strong');
+    strong.className = 'countdown-sec';
+    strong.textContent = String(secondsLeft);
+    msg.append(strong, document.createTextNode(' 秒後自雲端刪除…'));
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'undo-btn';
+    btn.textContent = '復原';
+    btn.addEventListener('click', () => undoPendingDelete(delKey));
+
+    card.append(msg, btn);
+  }
+
+  function startPendingDelete(card, game) {
+    const rawDate = game.rawDate || game.date;
+    const delKey = `${rawDate}|${game.venue}|${game.time}`;
+    if (pendingDeletes.has(delKey)) return;
+
+    const record = {
+      game,
+      rawDate,
+      secondsLeft: 5,
+      cardElement: card,
+      intervalId: null,
+      timeoutId: null,
     };
 
-    log('POST → API ' + CONFIG.API_URL);
+    renderUndoCard(card, delKey, record.secondsLeft);
 
-    try {
-        const res = await fetch(CONFIG.API_URL, {
-            method: 'POST',
-            redirect: 'follow', // Explicitly allow redirection
-            // 不手動設置 Content-Type，避免瀏覽器觸發 CORS 預檢
-            body: JSON.stringify(payload)
-        });
-
-        const text = await res.text();
-        let data;
-
-        try {
-            data = JSON.parse(text);
-        } catch (e) {
-            data = { raw: text };
-        }
-
-        if (!res.ok || (data && data.ok === false) || (data && data.status === 'error')) {
-            alert('寫入失敗：' + (data.message || res.status));
-            log('✗ 寫入失敗 ' + text);
-            return;
-        }
-
-        alert('已送出 ✓');
-        log('✓ 寫入完成 ' + text);
-
-    } catch (err) {
-        alert('連線錯誤：' + err.message);
-        log('✗ 錯誤 ' + err.message);
-    }
-}
-
-async function onShowList() {
-    // 開啟或重新載入清單前，先 Flush 當前 pending 的刪除以保持狀態一致
-    flushPendingDeletes(true);
-
-    const rows = await loadSchedule();
-    const html = renderListHtml(rows, true);
-    openModal('📋 已安排賽程', html);
-}
-
-// ============================================
-// Undo Delete 狀態機與 API 刪除實作
-// ============================================
-
-function onModalBodyClick(e) {
-    const target = e.target;
-    if (!target) return;
-
-    if (target.classList.contains('btn-delete') || target.closest('.btn-delete')) {
-        const btn = target.classList.contains('btn-delete') ? target : target.closest('.btn-delete');
-        const tr = btn.closest('tr');
-        if (!tr) return;
-
-        const date = tr.dataset.date;
-        const time = tr.dataset.time;
-        const venue = tr.dataset.venue;
-        
-        startPendingDelete(tr, date, time, venue);
-    } 
-    else if (target.classList.contains('btn-undo') || target.closest('.btn-undo')) {
-        const btn = target.classList.contains('btn-undo') ? target : target.closest('.btn-undo');
-        const deleteKey = btn.dataset.key;
-        undoPendingDelete(deleteKey);
-    }
-}
-
-function startPendingDelete(tr, date, time, venue) {
-    const deleteKey = `${date}|${venue}|${time}`;
-    
-    // 若已在刪除狀態則跳過
-    if (pendingDeletes.has(deleteKey)) return;
-
-    const originalHtml = tr.innerHTML;
-    let secondsLeft = 5;
-
-    // 將整行暫時設為刪除提示 (含倒數計時與復原按鈕)
-    tr.innerHTML = `
-        <td colspan="5" style="background: var(--bad-bg); color: var(--bad); padding: 8px 12px; border-bottom: 1px solid var(--border);">
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;">
-                <span>⚠ 賽程已刪除，將於 <strong class="countdown-sec">${secondsLeft}</strong> 秒後寫入雲端...</span>
-                <button class="tsaa-btn btn-undo" style="padding: 4px 10px; font-size: 12px; background: transparent; border: 1px solid var(--bad); color: var(--bad);" data-key="${deleteKey}">↩ 復原</button>
-            </div>
-        </td>
-    `;
-
-    // 每秒更新倒數 UI
-    const intervalId = setInterval(() => {
-        secondsLeft--;
-        const secEl = tr.querySelector('.countdown-sec');
-        if (secEl) {
-            secEl.textContent = secondsLeft;
-        }
-        if (secondsLeft <= 0) {
-            clearInterval(intervalId);
-        }
+    record.intervalId = setInterval(() => {
+      record.secondsLeft -= 1;
+      const secEl = record.cardElement && record.cardElement.querySelector('.countdown-sec');
+      if (secEl) secEl.textContent = String(Math.max(0, record.secondsLeft));
+      if (record.secondsLeft <= 0) clearInterval(record.intervalId);
     }, 1000);
 
-    // 5 秒後觸發真正刪除
-    const timeoutId = setTimeout(() => {
-        executeDelete(date, time, venue, deleteKey);
+    record.timeoutId = setTimeout(() => {
+      executeDelete(delKey, false);
     }, 5000);
 
-    pendingDeletes.set(deleteKey, {
-        timeoutId,
-        intervalId,
-        rowElement: tr,
-        originalHtml,
-        secondsLeft
-    });
-}
+    pendingDeletes.set(delKey, record);
+  }
 
-function undoPendingDelete(deleteKey) {
-    const record = pendingDeletes.get(deleteKey);
+  function undoPendingDelete(delKey) {
+    const record = pendingDeletes.get(delKey);
     if (!record) return;
-
     clearTimeout(record.timeoutId);
     clearInterval(record.intervalId);
-    
-    const tr = record.rowElement;
-    if (tr) {
-        tr.innerHTML = record.originalHtml;
-    }
-    
-    pendingDeletes.delete(deleteKey);
-    log(`↩ 已取消刪除賽程`);
-}
+    pendingDeletes.delete(delKey);
+    log(`已取消刪除賽程：${record.game.date} ${record.game.venue}`);
+    showToast('已復原賽程');
+    renderGamesList();
+  }
 
-async function executeDelete(date, time, venue, deleteKey, quiet = false) {
-    const record = pendingDeletes.get(deleteKey);
+  async function executeDelete(delKey, quiet) {
+    const record = pendingDeletes.get(delKey);
     if (!record) return;
-
     clearTimeout(record.timeoutId);
     clearInterval(record.intervalId);
-    pendingDeletes.delete(deleteKey);
+    pendingDeletes.delete(delKey);
 
-    const tr = record.rowElement;
-    if (tr) {
-        tr.innerHTML = `
-            <td colspan="5" style="color: var(--muted); text-align: center; padding: 8px 12px; border-bottom: 1px solid var(--border);">
-                正在更新雲端資料...
-            </td>
-        `;
+    if (record.cardElement) {
+      record.cardElement.className = 'game-item';
+      record.cardElement.textContent = '正在自雲端移除此筆賽程…';
     }
 
-    const success = await sendDeleteRequest(date, time, venue);
-    if (success) {
-        cacheSchedule = null; // 清除快取，以便下次取得最新資料
-        if (tr && tr.parentNode) {
-            tr.remove();
-        }
-        if (!quiet) {
-            log(`✓ 雲端賽程已刪除：${date} ${venue} ${time}`);
-        }
-    } else {
-        if (tr) {
-            tr.innerHTML = record.originalHtml;
-        }
-        if (!quiet) {
-            alert(`刪除失敗：${date} ${venue} ${time}，已自動恢復。`);
-        }
+    const ok = await sendDeleteRequest(record.rawDate, record.game.time, record.game.venue);
+    if (ok) {
+      log(`雲端賽程已刪除：${record.game.date} ${record.game.venue} ${record.game.time}`);
+      if (!quiet) {
+        showToast('已自雲端刪除賽程');
+        refreshAllData(true);
+      }
+    } else if (!quiet) {
+      showToast('刪除失敗，已恢復該筆賽程');
+      renderGamesList();
     }
-}
+  }
 
-function flushPendingDeletes(quiet = true) {
-    if (pendingDeletes.size === 0) return;
-    for (const [key, record] of pendingDeletes.entries()) {
-        clearTimeout(record.timeoutId);
-        clearInterval(record.intervalId);
-        const [date, venue, time] = key.split('|');
-        executeDelete(date, time, venue, key, quiet);
+  function flushPendingDeletes(quiet) {
+    for (const delKey of [...pendingDeletes.keys()]) {
+      executeDelete(delKey, quiet);
     }
-}
+  }
 
-async function sendDeleteRequest(date, time, venue) {
-    if (!CONFIG.API_URL || CONFIG.API_URL.startsWith('<<<')) {
-        log('✗ 刪除失敗：未設定 CONFIG.API_URL');
+  async function sendDeleteRequest(date, time, venue) {
+    if (!CONFIG.API_URL || CONFIG.API_URL.startsWith('<<<')) return false;
+    log(`POST deleteSchedule → ${date} ${venue} ${time}`);
+    try {
+      const res = await fetch(CONFIG.API_URL, {
+        method: 'POST',
+        redirect: 'follow',
+        body: JSON.stringify({
+          action: 'deleteSchedule',
+          token: CONFIG.API_TOKEN,
+          date,
+          time,
+          venue,
+        }),
+      });
+      const text = await res.text();
+      let data;
+      try { data = JSON.parse(text); } catch (_) { data = { raw: text }; }
+      if (!res.ok || (data && data.ok === false) || (data && data.status === 'error')) {
+        log('雲端刪除失敗：' + text);
         return false;
+      }
+      return true;
+    } catch (err) {
+      log('雲端刪除錯誤：' + err.message);
+      return false;
     }
+  }
 
-    const payload = {
-        action: 'deleteSchedule',
-        token: CONFIG.API_TOKEN,
-        date,
-        time,
-        venue
+  // ── 自動連線診斷（CloudLink Diagnose）───────────────────────────────
+  async function autoValidate() {
+    el.btnValidate.disabled = true;
+    el.btnValidate.textContent = '檢測中…';
+    el.validateWrap.replaceChildren();
+
+    const pushRow = (ok, text) => {
+      const div = document.createElement('div');
+      div.className = `val-row ${ok ? 'ok' : 'bad'}`;
+      div.textContent = `${ok ? '[PASS]' : '[FAIL]'} ${text}`;
+      el.validateWrap.appendChild(div);
     };
 
-    log('POST → API (delete) ' + CONFIG.API_URL);
-
     try {
-        const res = await fetch(CONFIG.API_URL, {
-            method: 'POST',
-            redirect: 'follow',
-            body: JSON.stringify(payload)
-        });
-
-        const text = await res.text();
-        let data;
-
-        try {
-            data = JSON.parse(text);
-        } catch (e) {
-            data = { raw: text };
-        }
-
-        if (!res.ok || (data && data.ok === false) || (data && data.status === 'error')) {
-            log('✗ 雲端刪除失敗 ' + text);
-            return false;
-        }
-
-        return true;
-    } catch (err) {
-        log('✗ 雲端刪除錯誤 ' + err.message);
-        return false;
-    }
-}
-
-// 直接開啟 Google 的表格檢視（使用已發布連結將 CSV 改為 HTML 頁面）
-function openHistorySheet() {
-    let url = CONFIG.SHEET_URL_SCHEDULE_CSV;
-    if (!url || url.startsWith('<<<')) {
-        alert('尚未設定賽程試算表連結（SHEET_URL_SCHEDULE_CSV）。');
-        return;
-    }
-    // 嘗試將 output=csv 改為 output=html 以開啟 Google 發布的表格頁面
-    const viewUrl = url.replace(/([?&])output=csv\b/, '$1output=html');
-    try {
-        window.open(viewUrl || url, '_blank', 'noopener');
+      await loadSchedule();
+      pushRow(true, 'SHEET_URL_SCHEDULE_CSV 讀取成功');
     } catch (e) {
-        location.href = viewUrl || url;
-    }
-}
-
-async function onShowAvoidList() {
-    // 查詢未來「二季」的週日（24 週）
-    const dates = nextSundays(24);
-
-    // #2 改用 Promise.all 並聯執行，大幅提升速度（原本 24 次 sequential await）
-    const results = await Promise.all(dates.map(iso => checkAvoidance(iso)));
-
-    const avoidRows = dates
-        .map((iso, i) => results[i].length ? [iso, results[i].map(mapTagToText).join('、')] : null)
-        .filter(Boolean);
-
-    // 依日期由近到遠排序（ISO 字串可直接字典序排序）
-    avoidRows.sort((a, b) => a[0].localeCompare(b[0]));
-
-    if (avoidRows.length === 0) {
-        openModal('需避開的週日（未來二季）', `<div class="hint">目前未偵測到需避開之週日（未來二季）。</div>`);
-        log('✓ 需避開列表完成，共 0 筆');
-        return;
-    }
-
-    const html = [
-        `<table>
-            <thead>
-                <tr>
-                    <th>日期（週日）</th>
-                    <th>避開原因</th>
-                </tr>
-            </thead>
-            <tbody>`
-    ];
-
-    for (const r of avoidRows) {
-        html.push(`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`);
-    }
-
-    html.push('</tbody></table>');
-    openModal('需避開的週日（未來二季）', html.join(''));
-    log('✓ 需避開列表完成，共 ' + avoidRows.length + ' 筆');
-}
-
-// ============================================
-// Data Loading (使用 CORS 代理)
-// ============================================
-
-async function preloadData() {
-    try {
-        cacheSchedule = await loadSchedule();
-    } catch (e) {
-        log('schedule 預載失敗: ' + e.message);
+      pushRow(false, `SHEET_URL_SCHEDULE_CSV 失敗：${e.message}`);
     }
 
     try {
-        cacheHoliday = await loadHoliday();
+      const hs = await loadHoliday();
+      pushRow(true, `國定假日 API / CSV 正常（${hs.size} 日）`);
     } catch (e) {
-        log('holiday 預載失敗: ' + e.message);
-    }
-}
-
-async function loadSchedule() {
-    if (!CONFIG.SHEET_URL_SCHEDULE_CSV || CONFIG.SHEET_URL_SCHEDULE_CSV.startsWith('<<<')) {
-        throw new Error('未設定 SHEET_URL_SCHEDULE_CSV');
+      pushRow(false, `國定假日資料讀取失敗：${e.message}`);
     }
 
-    // ✅ 使用 CORS 代理獲取 CSV
-    const text = await CORSProxyHelper.fetchWithProxy(CONFIG.SHEET_URL_SCHEDULE_CSV);
-    return parseCSV(text);
-}
-
-async function loadHoliday() {
-    const set = new Set();
-    const today = new Date();
-    const currentYear = today.getFullYear();
-    const nextYear = currentYear + 1;
-    let jsonSuccess = false;
-
-    // 1. 嘗試從 Auto-Updating JSON API 獲取 (今年 + 明年)
-    if (CONFIG.JSON_HOLIDAY_API) {
-        try {
-            const urls = [
-                `${CONFIG.JSON_HOLIDAY_API}${currentYear}.json`,
-                `${CONFIG.JSON_HOLIDAY_API}${nextYear}.json`
-            ];
-
-            for (const url of urls) {
-                const res = await fetch(url, { cache: 'no-store' });
-                if (res.ok) {
-                    const data = await res.json();
-                    for (const item of data) {
-                        // API 格式: { "date": "20260101", "isHoliday": true }
-                        if (item.isHoliday && item.date && item.date.length === 8) {
-                            const iso = `${item.date.substring(0, 4)}-${item.date.substring(4, 6)}-${item.date.substring(6, 8)}`;
-                            set.add(iso);
-                        }
-                    }
-                    jsonSuccess = true;
-                }
-            }
-        } catch (e) {
-            console.warn('[Holiday] JSON API 取得失敗，退回 CSV…', e);
-        }
-    }
-
-    // 2. Fallback: 如果 JSON 抓取失敗或是根本沒載到資料，退回使用舊版手動更新的 CSV
-    if (!jsonSuccess) {
-        if (!CONFIG.SHEET_URL_HOLIDAY_CSV || CONFIG.SHEET_URL_HOLIDAY_CSV.startsWith('<<<')) {
-            throw new Error('未設定 SHEET_URL_HOLIDAY_CSV 且 JSON API 無法讀取');
-        }
-
-        // ✅ 使用 CORS 代理獲取 CSV
-        const text = await CORSProxyHelper.fetchWithProxy(CONFIG.SHEET_URL_HOLIDAY_CSV);
-
-        const rows = parseCSV(text);
-        const head = rows[0].map(x => x.trim().toLowerCase());
-        const iDate = findDateIndex(head);
-        const isHolidayIdx = head.indexOf('is_holiday');
-
-        if (iDate >= 0) {
-            for (let i = 1; i < rows.length; i++) {
-                const r = rows[i];
-                if (!r || r.length <= iDate) continue;
-                const iso = normalizeDate(r[iDate]);
-                const isHol = isHolidayIdx >= 0 && r.length > isHolidayIdx ? r[isHolidayIdx].trim().toUpperCase() : 'TRUE';
-                if (iso && isHol === 'TRUE') set.add(iso);
-            }
-        }
-    }
-
-    return set;
-}
-
-async function getScheduleRows() {
-    if (cacheSchedule) return cacheSchedule;
-    cacheSchedule = await loadSchedule();
-    return cacheSchedule;
-}
-
-async function getHolidayList() {
-    if (cacheHoliday) return cacheHoliday;
-    cacheHoliday = await loadHoliday();
-    return cacheHoliday;
-}
-
-// ============================================
-// Business Logic
-// ============================================
-
-async function checkAvoidance(isoDate) {
-    // 全程以本機時區的「日」為單位比較，避免 UTC 偏移
-    const d = parseISOLocal(isoDate);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const diff = (d - today) / (1e3 * 3600 * 24);
-    const tags = [];
-
-    // 查詢範圍上限同步為「未來二季」約 168 天
-    if (diff < 0 || diff > 180) return tags;
-
-    // 檢查是否為國定連假
-    const holidays = await getHolidayList();
-    const isoD = parseISOLocal(isoDate);
-    const dMinus2 = new Date(isoD); dMinus2.setDate(isoD.getDate() - 2); // 週五
-    const dMinus1 = new Date(isoD); dMinus1.setDate(isoD.getDate() - 1); // 週六
-    const dPlus1 = new Date(isoD); dPlus1.setDate(isoD.getDate() + 1);  // 週一
-
-    // #5 使用統一工具函式 dateToISO（取代 inline lambda `toIso`）
-    const isSundayHoliday = holidays.has(isoDate);
-    const isSaturdayHoliday = holidays.has(dateToISO(dMinus1));
-    const isFridayHoliday = holidays.has(dateToISO(dMinus2));
-    const isMondayHoliday = holidays.has(dateToISO(dPlus1));
-
-    if (isSundayHoliday && isSaturdayHoliday && (isFridayHoliday || isMondayHoliday)) {
-        tags.push('HOLIDAY');
-    }
-
-    // 檢查是否已排程
-    const rows = await getScheduleRows();
-    if (rows && rows.length > 1) {
-        const head = rows[0].map(x => x.trim().toLowerCase());
-        const iDate = findDateIndex(head);
-
-        if (iDate >= 0) {
-            for (let i = 1; i < rows.length; i++) {
-                const rDate = normalizeDate(rows[i][iDate]);
-                if (rDate === isoDate) {
-                    tags.push('SCHEDULED');
-                    break;
-                }
-            }
-        }
-    }
-
-    return tags;
-}
-
-// 嘗試在不同語系的標頭中找到日期欄位
-function findDateIndex(head) {
-    const candidates = ['date', '日期', 'day', 'day_of_week', '日期(iso)', 'date_iso'];
-    for (const name of candidates) {
-        const idx = head.indexOf(name);
-        if (idx >= 0) return idx;
-    }
-    // 有些表單可能使用 'event date' 之類的組合字
-    for (let i = 0; i < head.length; i++) {
-        const h = head[i];
-        if (/^date[^a-z]*|[^a-z]*date$/.test(h) || h.includes('日期')) return i;
-    }
-    return -1;
-}
-
-function mapTagToText(tag) {
-    switch (tag) {
-        case 'NOT_SUNDAY': return '非週日，不可選';
-        case 'HOLIDAY': return '國定連假（建議避開）';
-        case 'SCHEDULED': return '該日期已安排賽程（任一聯盟）';
-        default: return tag;
-    }
-}
-
-// ============================================
-// CSV Parsing
-// ============================================
-
-function parseCSV(text) {
-    const rows = [];
-    let row = [], field = '', inQuotes = false;
-
-    for (let i = 0; i < text.length; i++) {
-        const c = text[i], n = text[i + 1];
-
-        if (c == '"') {
-            if (inQuotes && n == '"') {
-                field += '"';
-                i++;
-            } else {
-                inQuotes = !inQuotes;
-            }
-        } else if (c == ',' && !inQuotes) {
-            row.push(field);
-            field = '';
-        } else if ((c == '\n' || c == '\r') && !inQuotes) {
-            if (field !== '' || row.length) {
-                row.push(field);
-                rows.push(row);
-                row = [];
-                field = '';
-            }
-        } else {
-            field += c;
-        }
-    }
-
-    if (field !== '' || row.length) {
-        row.push(field);
-        rows.push(row);
-    }
-
-    return rows;
-}
-
-// ============================================
-// Date Utilities
-// ============================================
-
-function normalizeDate(s) {
-    if (!s) return '';
-
-    let v = ('' + s).trim();
-    v = v.replace(/\//g, '-');
-
-    if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
-
-    const d = new Date(v);
-    if (!isNaN(d)) return dateToISO(d); // #5 統一使用 dateToISO
-
-    return '';
-}
-
-function nextSundays(weeks = 12) {
-    const res = [];
-    let d = new Date();
-    d = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-
-    // 找到下一個星期日
-    while (d.getDay() !== 0) {
-        d.setDate(d.getDate() + 1);
-    }
-
-    // 生成接下來 N 週的星期日
-    for (let i = 0; i < weeks; i++) {
-        res.push(dateToISO(d)); // #5 統一使用 dateToISO
-        d.setDate(d.getDate() + 7);
-    }
-
-    return res;
-}
-
-// ============================================
-// Auto Validation
-// ============================================
-
-async function autoValidate() {
-    const out = [];
-    const ok = s => `<div class="ok">✅ ${esc(s)}</div>`;
-    const bad = s => `<div class="bad">❌ ${esc(s)}</div>`;
-
-    // 測試 Schedule CSV
-    try {
-        await loadSchedule();
-        out.push(ok('SHEET_URL_SCHEDULE_CSV 讀取成功'));
-    } catch (e) {
-        out.push(bad('SHEET_URL_SCHEDULE_CSV 讀取失敗：' + e.message));
-    }
-
-    // 測試 Holiday
-    try {
-        await loadHoliday();
-        out.push(ok('Holiday 國定假日 API / CSV 讀取成功 (自動切換)'));
-    } catch (e) {
-        out.push(bad('Holiday 讀取失敗（JSON、CSV 均失效）：' + e.message));
-    }
-
-    // 測試 API
     if (!CONFIG.API_URL || CONFIG.API_URL.startsWith('<<<')) {
-        out.push(bad('API_URL 未設定'));
+      pushRow(false, 'API_URL 尚未設定');
     } else {
-        // Google Apps Script 天生不支援 OPTIONS 方法
-        out.push(ok('API_URL 已設定 (自動略過 OPTIONS 檢查)'));
+      pushRow(true, 'API_URL 已設定（Apps Script 自動略過 OPTIONS）');
+      const hasTok = Boolean(CONFIG.API_TOKEN && !CONFIG.API_TOKEN.startsWith('<<<'));
+      pushRow(hasTok, hasTok ? 'API_TOKEN 已設定' : 'API_TOKEN 尚未設定');
 
-        // Token 設定檢查
-        if (!CONFIG.API_TOKEN || CONFIG.API_TOKEN.startsWith('<<<')) {
-            out.push(bad('API_TOKEN 未設定（請在 config.js 設定 API_TOKEN）'));
-        } else {
-            out.push(ok('API_TOKEN 已設定'));
-        }
+      try {
+        const g = await fetch(`${CONFIG.API_URL}?ping=1`, { method: 'GET' });
+        pushRow(g.ok, g.ok ? 'API_URL GET Ping 正常' : `API_URL GET 狀態碼 ${g.status}`);
+      } catch (e) {
+        pushRow(false, `API_URL GET 失敗：${e.message}`);
+      }
 
-        // GET 測試
-        try {
-            const g = await fetch(CONFIG.API_URL + '?ping=1', { method: 'GET' });
-            out.push(g.ok ? ok('API_URL GET 正常') : bad('API_URL GET 狀態碼 ' + g.status));
-        } catch (e) {
-            out.push(bad('API_URL GET 失敗：' + e.message));
-        }
-
-        // POST 測試
-        try {
-            const p = await fetch(CONFIG.API_URL, {
-                method: 'POST',
-                redirect: 'follow',
-                body: JSON.stringify({ action: 'ping', token: CONFIG.API_TOKEN })
-            });
-            out.push(p.ok ? ok('API_URL POST 正常') : bad('API_URL POST 狀態碼 ' + p.status));
-        } catch (e) {
-            out.push(bad('API_URL POST 失敗：' + e.message));
-        }
+      try {
+        const p = await fetch(CONFIG.API_URL, {
+          method: 'POST',
+          redirect: 'follow',
+          body: JSON.stringify({ action: 'ping', token: CONFIG.API_TOKEN }),
+        });
+        pushRow(p.ok, p.ok ? 'API_URL POST Ping 正常' : `API_URL POST 狀態碼 ${p.status}`);
+      } catch (e) {
+        pushRow(false, `API_URL POST 失敗：${e.message}`);
+      }
     }
 
-    qs('#validateWrap').innerHTML = `<div class="validate">${out.join('')}</div>`;
-}
+    el.btnValidate.disabled = false;
+    el.btnValidate.textContent = '執行驗證';
+  }
+
+  function openHistorySheet() {
+    const url = CONFIG.SHEET_URL_SCHEDULE_CSV;
+    if (!url || url.startsWith('<<<')) return showToast('尚未設定試算表連結');
+    const viewUrl = url.replace(/([?&])output=csv\b/, '$1output=html');
+    window.open(viewUrl || url, '_blank', 'noopener,noreferrer');
+  }
+
+  // ── 事件繫結 ────────────────────────────────────────────────────────
+  el.btnTheme.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    applyTheme(next, true);
+  });
+  el.btnReload.addEventListener('click', () => {
+    flushPendingDeletes(true);
+    refreshAllData(false);
+  });
+
+  el.dateInput.addEventListener('change', () => {
+    renderSundayStrip();
+    updateDateHint();
+  });
+  el.btnSnapSunday.addEventListener('click', () => {
+    const val = el.dateInput.value || C.getTodayISO();
+    const snapped = C.nextSundays(1, val)[0];
+    if (snapped) {
+      el.dateInput.value = snapped;
+      renderSundayStrip();
+      updateDateHint();
+      showToast(`已對齊最近週日：${snapped}`);
+    }
+  });
+
+  for (const b of el.venuePills) {
+    b.addEventListener('click', () => selectVenue(b.dataset.venue));
+  }
+
+  el.form.addEventListener('submit', onSubmit);
+
+  el.btnHeroLine.addEventListener('click', () => {
+    if (state.parsed.nextGame) copyText(C.formatLineAnnouncement(state.parsed.nextGame), '已複製下一場賽程 LINE 公告');
+  });
+  el.btnHeroIcs.addEventListener('click', () => {
+    if (state.parsed.nextGame) downloadIcs(state.parsed.nextGame);
+  });
+  el.btnPostSaveLine.addEventListener('click', () => {
+    if (state.lastSavedGame) copyText(C.formatLineAnnouncement(state.lastSavedGame), '已複製 LINE 賽程公告');
+  });
+  el.btnPostSaveIcs.addEventListener('click', () => {
+    if (state.lastSavedGame) downloadIcs(state.lastSavedGame);
+  });
+
+  el.btnCopyAllLine.addEventListener('click', () => {
+    copyText(C.formatUpcomingLineSummary(state.parsed.upcoming), '已複製近期賽程總覽');
+  });
+  el.btnHistory.addEventListener('click', openHistorySheet);
+
+  for (const seg of el.segButtons) {
+    seg.addEventListener('click', () => {
+      state.gamesFilter = seg.dataset.filter;
+      for (const s of el.segButtons) s.classList.toggle('active', s === seg);
+      renderGamesList();
+    });
+  }
+
+  el.btnValidate.addEventListener('click', autoValidate);
+
+  for (const tabBtn of el.tabs) {
+    tabBtn.addEventListener('click', () => switchTab(tabBtn.dataset.tab));
+  }
+
+  window.addEventListener('beforeunload', (e) => {
+    if (pendingDeletes.size > 0) {
+      flushPendingDeletes(true);
+      e.preventDefault();
+      e.returnValue = '賽程刪除尚未同步至雲端，確定要離開嗎？';
+    }
+  });
+
+  // ── 初始化 ──────────────────────────────────────────────────────────
+  document.querySelectorAll('[data-version-display]').forEach((node) => {
+    node.textContent = 'v' + CONFIG.VERSION;
+  });
+
+  try {
+    const savedTheme = localStorage.getItem(THEME_KEY);
+    if (savedTheme === 'light' || savedTheme === 'dark') applyTheme(savedTheme, false);
+  } catch (_) {}
+
+  log(`Dauntless Scheduler v${CONFIG.VERSION} 啟動`);
+  renderTimeSlots();
+  renderSundayStrip();
+  refreshAllData(true);
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+})();

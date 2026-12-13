@@ -1,25 +1,31 @@
-/* TSAA Design Tokens: base variable contracts for components
-   Palette: Dauntless Command (Obsidian Dark) — 與 DESIGN.md 同步 */
+/* TSAA-Dauntless Design Tokens v2.2 (WCAG 2.2 AA/AAA Audited)
+   品牌色票真相源：tsaa-dauntless-colors v2.2 */
 :root {
-  /* semantic slots to be populated by theme-loader */
-  --tsaa-color-primary: #5B30A3;
-  --tsaa-color-secondary: #2E214A;
-  --tsaa-color-background: #0E0E11;
-  --tsaa-color-surface: #18181C;
-  --tsaa-color-border: #2B2B32;
-  --tsaa-color-text: #F4F4F5;
-  --tsaa-color-accent: #8B5CF6;
+  --dauntless-primary: #3C2170;      /* 無畏紫 */
+  --dauntless-white: #FFFFFF;        /* 純白 */
+  --dauntless-purple-900: #14132B;   /* 暗夜紫 */
+  --dauntless-purple-800: #201F48;   /* 玄紫 */
+  --dauntless-purple-700: #3C2170;   /* 無畏紫 */
+  --dauntless-purple-600: #533495;   /* 皇家紫 */
+  --dauntless-purple-500: #6E5CB0;   /* 紫水晶 */
+  --dauntless-purple-300: #B9B2DE;   /* 霧藤 */
+  --dauntless-purple-100: #E5E1F3;   /* 霜藤 */
+  --dauntless-accent: #958BCB;       /* 藤紫 ≤10% */
+  --dauntless-silver: #C4CED4;       /* 經典銀（暗底限定） */
+  --dauntless-silver-deep: #97A2AA;  /* 鋼銀（暗底 7.1:1 AAA） */
+  --dauntless-silver-light: #E3E8EB; /* 霜銀 */
 
-  --tsaa-radius-sm: 8px;
-  --tsaa-radius: 12px;
-  --tsaa-radius-lg: 16px;
+  --dauntless-success: #4A9E6E;      /* 5.6:1 */
+  --dauntless-warning: #C8994A;      /* 7.1:1 */
+  --dauntless-danger: #D9777C;       /* 6.0:1 */
+  --dauntless-info: #7FA8CC;         /* 7.3:1 */
 
-  /* Flat-by-default：陰影模糊 ≤ 4px（DESIGN.md 零陰影原則） */
-  --tsaa-shadow-sm: 0 1px 3px rgba(0,0,0,0.5);
-  --tsaa-shadow: 0 2px 4px rgba(0,0,0,0.5);
-
-  --tsaa-spacing-xs: 6px;
-  --tsaa-spacing-sm: 10px;
-  --tsaa-spacing: 14px;
-  --tsaa-spacing-lg: 20px;
+  /* 向下相容 --tsaa-* 語意別名 */
+  --tsaa-color-primary: var(--dauntless-primary);
+  --tsaa-color-secondary: var(--dauntless-purple-800);
+  --tsaa-color-background: var(--dauntless-purple-900);
+  --tsaa-color-surface: var(--dauntless-purple-800);
+  --tsaa-color-border: rgba(196, 206, 212, 0.20);
+  --tsaa-color-text: var(--dauntless-white);
+  --tsaa-color-accent: var(--dauntless-accent);
 }

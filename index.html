@@ -1,106 +1,276 @@
 <!DOCTYPE html>
-<html lang="zh-Hant">
+<html lang="zh-Hant" data-theme="dark">
 
 <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="app-version" content="2.7.6" data-version="2.7.6" />
-    <title>Dauntless Scheduler — CloudLink Diagnose</title>
-    <link rel="manifest" href="manifest.json">
-    <link rel="stylesheet" href="style.css?v=6" />
-    <link rel="stylesheet" href="modal.css?v=6" />
-    <!-- UI polish theme overrides -->
-    <link rel="stylesheet" href="theme.css?v=6" />
-    <!-- TSAA Design System (Dauntless Command · Obsidian Dark) -->
-    <link rel="stylesheet" href="ui/tsaa_tokens.css?v=6" />
-    <link rel="stylesheet" href="ui/scheduler.css?v=6" />
-    <script src="ui/theme-loader.js"></script>
-    <script>window.TSAA_THEME_URL = 'ui/tsaa_theme.json';</script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#14132B" id="meta-theme-color" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Dauntless 排程" />
+  <meta name="app-version" content="3.0.0" data-version="3.0.0" />
+  <meta name="description" content="TSAA 無畏者慢壘隊週日賽程排程系統 — 未來 12 週快選、國定連假避開、雲端同步與一鍵 LINE 公告" />
+  <title>Dauntless 排程 | TSAA Softball</title>
+  <link rel="icon" type="image/png" sizes="96x96" href="icons/favicon-96x96.png?v=8" />
+  <link rel="shortcut icon" href="favicon.ico?v=8" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v=8" />
+  <link rel="manifest" href="manifest.json?v=8" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;600;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="ui/tsaa_tokens.css?v=8" />
+  <link rel="stylesheet" href="style.css?v=8" />
 </head>
 
 <body class="theme-scheduler">
-    <header class="tsaa-nav">
-        <h1>
-            Dauntless Scheduler
-            <small data-version-display><!-- 由 app.js 依 CONFIG.VERSION 動態填入 --></small>
-        </h1>
-        <div id="console" class="console"></div>
+  <div id="app">
+
+    <!-- ── Sticky Header ──────────────────────────────────── -->
+    <header class="app-header">
+      <div class="header-brand">
+        <div class="brand-crest" aria-hidden="true">
+          <svg viewBox="193 306 180 180" fill="none">
+            <circle cx="283.16" cy="396" r="84" fill="#3C2170" stroke="#958BCB" stroke-width="6" />
+            <polygon fill="#FFFFFF" points="332.6,390.74 332.6,373.61 308.7,373.61 308.86,340 291.42,329.61 291.42,458.79 332.6,432.42 332.6,412.98 308.45,426.51 308.62,390.55" />
+            <path fill="#FFFFFF" d="M234.65,359.49v71.83l50.63,27.42V329.09L234.65,359.49z M268.16,432.84l-16.53-9.92v-54.6l16.53-8.95V432.84z" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>Dauntless 排程</h1>
+            <span id="syncDot" class="sync-dot is-loading" title="雲端同步狀態" aria-label="雲端同步狀態"></span>
+          </div>
+          <span class="brand-sub">TSAA SOFTBALL · <span data-version-display>v3.0.0</span></span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btnTheme" class="theme-pill" type="button" aria-label="切換深色與球場日光模式" aria-pressed="false">
+          <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none" />
+          </svg>
+          <span id="themeLabel">暗黑</span>
+        </button>
+        <button id="btnReload" class="icon-circle-btn" type="button" aria-label="重新同步雲端賽程" title="重新同步雲端賽程">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <polyline points="21 3 21 9 15 9" />
+          </svg>
+        </button>
+      </div>
     </header>
 
-    <main class="tsaa-layout">
-        <section class="panel tsaa-card">
-            <h2>建立 / 編輯賽程</h2>
-            <form id="dlgForm" class="form" autocomplete="off">
-                <label>
-                    日期(僅星期日)
-                    <input id="f_date" type="date" required>
-                </label>
-                <div id="avoidHint" class="hint"></div>
+    <main class="main-content">
 
-                <label>
-                    場地 / 聯盟
-                    <select id="f_venue" required>
-                        <option value="" disabled selected>請選擇</option>
-                        <option>海客</option>
-                        <option>美堤</option>
-                        <option>其它</option>
-                    </select>
-                </label>
+      <!-- ════════════════ VIEW 1: 排程建立 ════════════════ -->
+      <div id="view-book" class="tab-view" role="tabpanel" aria-labelledby="tab-book">
 
-                <fieldset class="time-group">
-                    <legend>時間(可選 2–4 個整點)</legend>
-                    <div id="slotWrap" class="slots"></div>
-                </fieldset>
-
-                <label>
-                    備註
-                    <input id="f_notes" type="text" placeholder="可留空" />
-                </label>
-
-                <div class="actions">
-                    <button class="tsaa-btn" id="btnSubmit" type="submit">💾 儲存(寫入雲端)</button>
-                    <button class="tsaa-btn tsaa-btn--ghost" id="btnReload" type="button">重新載入</button>
-                    <button class="tsaa-btn tsaa-btn--ghost" id="btnAvoidList" type="button">🔎 查詢「需避開」週日(未來二季)</button>
-                </div>
-            </form>
-        </section>
-
-        <section class="panel tsaa-card">
-            <div class="toolbar">
-                <button class="tsaa-btn tsaa-btn--ghost" id="btnHistory">📜 查詢歷史賽程</button>
-                <button class="tsaa-btn" id="btnList">📋 已安排賽程</button>
-                <button class="tsaa-btn tsaa-btn--secondary" id="btnValidate">🧪 自動驗證(CSV & API)</button>
+        <!-- 下一場賽程倒數英雄卡 -->
+        <section id="nextGameCard" class="card hero-card" aria-live="polite">
+          <div class="hero-top">
+            <div class="hero-meta-left">
+              <span class="hero-kicker">下一場賽程</span>
+              <span id="nextGameCountdown" class="wisteria-pill">同步中…</span>
             </div>
-            <div id="listWrap" class="list tsaa-table"></div>
-            <div id="validateWrap" class="validate"></div>
+            <div class="hero-quick-btns">
+              <button id="btnHeroLine" class="ghost-mini-btn hidden" type="button">複製 LINE 公告</button>
+              <button id="btnHeroIcs" class="ghost-mini-btn hidden" type="button" title="加入行事曆 (.ics)">.ics</button>
+            </div>
+          </div>
+          <div id="nextGameBody" class="hero-body">
+            <div class="hero-date" id="nextGameDate">讀取雲端賽程中…</div>
+            <div class="hero-sub" id="nextGameMeta">連線至 Google Sheets</div>
+          </div>
         </section>
+
+        <!-- 建立週日賽程表單卡 -->
+        <section class="card builder-card">
+          <div class="card-head">
+            <h2>建立週日賽程</h2>
+            <span class="mono-tag">SUN · BUILDER</span>
+          </div>
+
+          <form id="dlgForm" class="form" autocomplete="off" novalidate>
+            <!-- 未來 12 週週日快選列 -->
+            <div class="field-group">
+              <div class="field-label-row">
+                <span class="field-label">未來 12 週週日快選</span>
+                <div class="legend-inline">
+                  <span class="legend-item"><i class="dot dot-avail"></i>可排</span>
+                  <span class="legend-item"><i class="dot dot-sched"></i>已排</span>
+                  <span class="legend-item"><i class="dot dot-hol"></i>連假</span>
+                </div>
+              </div>
+              <div id="sundayQuickStrip" class="sunday-strip" role="group" aria-label="未來 12 週週日快選"></div>
+              <div class="date-input-row">
+                <input id="f_date" type="date" aria-label="自訂週日日期" required />
+                <button id="btnSnapSunday" class="ghost-mini-btn hidden" type="button">自動選最近週日</button>
+              </div>
+              <div id="avoidHint" class="hint-bar hidden" role="status" aria-live="polite"></div>
+            </div>
+
+            <!-- 場地 / 聯盟分段切換 -->
+            <div class="field-group">
+              <label class="field-label" for="f_venue">場地 / 聯盟</label>
+              <div id="venuePills" class="venue-pills" role="group" aria-label="選擇場地或聯盟">
+                <button type="button" class="venue-pill" data-venue="海客">海客</button>
+                <button type="button" class="venue-pill" data-venue="美堤">美堤</button>
+                <button type="button" class="venue-pill" data-venue="其它">其它</button>
+              </div>
+              <select id="f_venue" class="sr-only" required aria-hidden="true" tabindex="-1">
+                <option value="" disabled selected>請選擇</option>
+                <option value="海客">海客</option>
+                <option value="美堤">美堤</option>
+                <option value="其它">其它</option>
+              </select>
+            </div>
+
+            <!-- 整點時段格 -->
+            <div class="field-group">
+              <div class="field-label-row">
+                <span class="field-label">時間 · 請選 2–4 個整點</span>
+                <span id="slotCountBadge" class="count-pill">已選 0 / 4</span>
+              </div>
+              <div id="slotWrap" class="slots" role="group" aria-label="選擇整點時段"></div>
+            </div>
+
+            <!-- 備註 -->
+            <div class="field-group">
+              <label class="field-label" for="f_notes">備註</label>
+              <input id="f_notes" type="text" maxlength="80" placeholder="例：友誼賽、帶練習球（可留空）" />
+            </div>
+
+            <div class="form-actions">
+              <button class="btn-primary" id="btnSubmit" type="submit">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                  <polyline points="17 21 17 13 7 13 7 21" />
+                  <polyline points="7 3 7 8 15 8" />
+                </svg>
+                <span id="btnSubmitText">儲存賽程至雲端</span>
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <!-- 剛儲存成功時的快捷分享條 -->
+        <section id="postSaveBanner" class="card post-save-card hidden" role="status" aria-live="polite">
+          <div class="post-save-text">
+            <strong>賽程已寫入雲端</strong>
+            <span id="postSaveSummary"></span>
+          </div>
+          <div class="post-save-actions">
+            <button id="btnPostSaveLine" class="btn-wisteria" type="button">複製 LINE 公告</button>
+            <button id="btnPostSaveIcs" class="ghost-mini-btn" type="button">下載 .ics</button>
+          </div>
+        </section>
+
+      </div>
+
+      <!-- ════════════════ VIEW 2: 已排賽程 ════════════════ -->
+      <div id="view-games" class="tab-view hidden" role="tabpanel" aria-labelledby="tab-games">
+        <section class="card">
+          <div class="card-head">
+            <h2>球隊賽程清單</h2>
+            <div class="head-actions">
+              <button id="btnCopyAllLine" class="ghost-mini-btn" type="button">複製近期總覽</button>
+              <button id="btnHistory" class="ghost-mini-btn" type="button">試算表</button>
+            </div>
+          </div>
+
+          <div class="segment-row" role="tablist" aria-label="賽程時間篩選">
+            <button id="segUpcoming" class="seg-btn active" type="button" data-filter="upcoming">
+              即將出賽 <span id="segUpcomingCount" class="seg-count">0</span>
+            </button>
+            <button id="segPast" class="seg-btn" type="button" data-filter="past">
+              歷史紀錄 <span id="segPastCount" class="seg-count">0</span>
+            </button>
+          </div>
+
+          <div id="gamesList" class="games-list"></div>
+        </section>
+      </div>
+
+      <!-- ════════════════ VIEW 3: 避開與診斷 ══════════════ -->
+      <div id="view-health" class="tab-view hidden" role="tabpanel" aria-labelledby="tab-health">
+        <section class="card">
+          <div class="card-head">
+            <h2>未來二季需避開週日</h2>
+            <span id="avoidCountTag" class="mono-tag">24 WEEKS</span>
+          </div>
+          <p class="card-sub">自動整合台灣行政院國定連假 API（三日以上連假）與已排定賽程，協助提前規劃場地。</p>
+          <div id="avoidListWrap" class="avoid-list"></div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>CloudLink 雲端連線診斷</h2>
+            <button id="btnValidate" class="btn-secondary-sm" type="button">執行驗證</button>
+          </div>
+          <p class="card-sub">即時檢測賽程 CSV、國定假日 API、Apps Script GET/POST 與驗證令牌狀態。</p>
+          <div id="validateWrap" class="validate-list">
+            <div class="empty-hint">點按右上「執行驗證」開始檢測雲端連線。</div>
+          </div>
+        </section>
+
+        <details class="card log-accordion">
+          <summary class="log-summary">
+            <span>系統連線日誌</span>
+            <span id="logLineCount" class="mono-tag">0 筆</span>
+          </summary>
+          <pre id="console" class="console-box"></pre>
+        </details>
+
+        <footer class="app-footer">
+          <span>© 2026 TSAA Dauntless Scheduler · Designed by Sam × Zeus</span>
+        </footer>
+      </div>
+
     </main>
 
-    <!-- Modal / Dialog for lists -->
-    <div id="modalOverlay" class="modal-overlay hidden" aria-hidden="true">
-        <div class="modal tsaa-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-            <div class="modal__header">
-                <h3 id="modalTitle">清單</h3>
-                <button id="modalClose" class="modal__close tsaa-btn tsaa-btn--icon" aria-label="關閉">×</button>
-            </div>
-            <div id="modalBody" class="modal__body tsaa-table"></div>
-        </div>
-        <div class="modal__backdrop"></div>
+    <!-- ── Fixed Bottom Navigation Dock (3 Tabs) ──────────── -->
+    <nav class="bottom-nav" role="tablist" aria-label="主導覽">
+      <button id="tab-book" class="nav-tab active" type="button" role="tab" aria-selected="true" aria-controls="view-book" data-tab="book">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="18" rx="2" />
+          <line x1="16" y1="2" x2="16" y2="6" />
+          <line x1="8" y1="2" x2="8" y2="6" />
+          <line x1="3" y1="10" x2="21" y2="10" />
+          <line x1="12" y1="14" x2="12" y2="18" />
+          <line x1="10" y1="16" x2="14" y2="16" />
+        </svg>
+        <span>排程建立</span>
+      </button>
+      <button id="tab-games" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="view-games" data-tab="games">
+        <span class="nav-icon-wrap">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="18" rx="2" />
+            <line x1="16" y1="2" x2="16" y2="6" />
+            <line x1="8" y1="2" x2="8" y2="6" />
+            <line x1="3" y1="10" x2="21" y2="10" />
+            <path d="M8 15h.01M12 15h4M8 18h.01M12 18h4" />
+          </svg>
+          <span id="upcomingBadge" class="nav-badge hidden" aria-label="即將出賽場數">0</span>
+        </span>
+        <span>已排賽程</span>
+      </button>
+      <button id="tab-health" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="view-health" data-tab="health">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          <path d="M9 12l2 2 4-4" />
+        </svg>
+        <span>避開與診斷</span>
+      </button>
+    </nav>
 
-    </div>
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </div>
 
-    <footer>
-        <small>© 2025 Dauntless Scheduler · Designed by Sam × C⁵</small>
-    </footer>
-
-    <script src="config.js?v=7"></script>
-    <script src="cors-proxy-helper.js?v=7"></script>
-    <script src="app.js?v=7"></script>
-    <script>
-        if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('./sw.js');
-        }
-    </script>
+  <script src="config.js?v=8"></script>
+  <script src="cors-proxy-helper.js?v=8"></script>
+  <script src="scheduler-core.js?v=8"></script>
+  <script src="app.js?v=8"></script>
 </body>
 
 </html>
